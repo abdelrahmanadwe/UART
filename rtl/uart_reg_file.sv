@@ -14,11 +14,13 @@ module uart_reg_file (
 
   // Hardware Status Inputs from RX/TX
   input logic                   tx_ready_hw,
+  input logic                   tx_accepted_hw,
   input logic                   tx_done_hw,
   input logic                   rx_valid_hw,
   input logic [7:0]             rx_data_hw,
   input logic                   rx_parity_error_hw,
   input logic                   rx_framing_error_hw,
+  input logic                   cts_changed,
 
   // Control Outputs to RX/TX
   output logic [7:0]            tx_data_hw,
@@ -26,6 +28,9 @@ module uart_reg_file (
   output logic [15:0]           baud_div,
   output logic                  tx_enable_ctrl,
   output logic                  rx_enable_ctrl,
+  output logic                  rtse,
+  output logic                  ctse,
+  output logic                  rx_buffer_full,
   output data_size_e            data_size_ctrl,
   output parity_ctrl_e          parity_ctrl,
   output stop_bits_e            stop_bits_ctrl,
@@ -37,6 +42,7 @@ module uart_reg_file (
   output logic                  irq_rx_parity,
   output logic                  irq_rx_framing,
   output logic                  irq_rx_overrun,
+  output logic                  irq_cts,
   output logic                  irq
 );
 
@@ -73,19 +79,23 @@ module uart_reg_file (
   // [7]  : stop_bits_ctrl  (Default: STOP_1_BIT  = 1'b0)
   // [8]  : tx_enable_ctrl  (Default: 1'b0)
   // [9]  : rx_enable_ctrl  (Default: 1'b0)
-  logic [9:0] cfg_reg;
+  // [10] : RTSE           (Default: 1'b0)
+  // [11] : CTSE           (Default: 1'b0)
+  logic [11:0] cfg_reg;
   
   assign data_size_ctrl  = data_size_e'(cfg_reg[4:3]);
   assign parity_ctrl     = parity_ctrl_e'(cfg_reg[6:5]);
   assign stop_bits_ctrl  = stop_bits_e'(cfg_reg[7]);
   assign tx_enable_ctrl  = cfg_reg[8];
   assign rx_enable_ctrl  = cfg_reg[9];
+  assign rtse            = cfg_reg[10];
+  assign ctse            = cfg_reg[11];
 
   always_ff @(posedge PCLK or negedge PRESETn) begin
     if (!PRESETn) begin
-      cfg_reg <= 10'h18; // 8-bit, No Parity, 1 Stop, TX/RX Disabled
+      cfg_reg <= 12'h018; // 8-bit, No Parity, 1 Stop, TX/RX Disabled
     end else if (reg_write && PADDR == ADDR_CFG) begin
-      cfg_reg <= PWDATA[9:0];
+      cfg_reg <= PWDATA[11:0];
     end
   end
 
@@ -113,16 +123,18 @@ module uart_reg_file (
   // [3]: rx_done (set on rx_valid_hw, cleared on RX_DATA read or W1C)
   // [4]: tx_ready (Level-sensitive, reflecting tx_ready_hw status)
   // [5]: overrun_error (set on overrun, cleared on RX_DATA read or W1C)
-  logic [5:0] status_reg;
-  logic [4:0] status_latched;
+  // [6]: CTSIF (set on either synchronized CTS edge when CTSE is enabled, W1C)
+  logic [6:0] status_reg;
+  logic [5:0] status_latched;
 
   assign status_reg[3:0] = status_latched[3:0];
   assign status_reg[4]   = tx_ready_reg_file;
   assign status_reg[5]   = status_latched[4];
+  assign status_reg[6]   = status_latched[5];
 
   always_ff @(posedge PCLK or negedge PRESETn) begin
     if (!PRESETn) begin
-      status_latched <= 5'b00000;
+      status_latched <= '0;
     end else begin
       // Latch hardware events and handle W1C
       // Bit 0: TX Done
@@ -159,6 +171,12 @@ module uart_reg_file (
       end else if ((reg_read && PADDR == ADDR_DATA) || (reg_write && PADDR == ADDR_STATUS && PWDATA[5])) begin
         status_latched[4] <= 1'b0;
       end
+
+      if (cts_changed) begin
+        status_latched[5] <= 1'b1;
+      end else if (reg_write && PADDR == ADDR_STATUS && PWDATA[6]) begin
+        status_latched[5] <= 1'b0;
+      end
     end
   end
 
@@ -169,18 +187,19 @@ module uart_reg_file (
   // [3]: rx_done_ie
   // [4]: tx_ready_ie
   // [5]: overrun_error_ie
-  logic [5:0] IER_reg;
+  // [6]: CTSIE
+  logic [6:0] IER_reg;
 
   always_ff @(posedge PCLK or negedge PRESETn) begin
     if (!PRESETn) begin
-      IER_reg <= 6'b000000; // Disabled by default
+      IER_reg <= '0; // Disabled by default
     end else if (reg_write && PADDR == ADDR_IER) begin
-      IER_reg <= PWDATA[5:0];
+      IER_reg <= PWDATA[6:0];
     end
   end
 
   // 4. Interrupt Mask Logic (Internal Wires for Outputs)
-  logic [5:0] intr_mask_reg;
+  logic [6:0] intr_mask_reg;
   assign intr_mask_reg = status_reg & IER_reg;
 
   // Interrupt Outputs to Top level
@@ -190,10 +209,11 @@ module uart_reg_file (
   assign irq_rx_framing  = intr_mask_reg[2];
   assign irq_rx_done     = intr_mask_reg[3];
   assign irq_rx_overrun  = intr_mask_reg[5];
+  assign irq_cts         = intr_mask_reg[6];
   assign irq             = |intr_mask_reg;
 
   // 5. TX Data Register (TX_DATA)
-  // Latches TX data and holds tx_valid_hw using a pending flag until accepted by hardware (tx_ready_hw goes low)
+  // Hold the byte until the core starts its frame.
   always_ff @(posedge PCLK or negedge PRESETn) begin
     if (!PRESETn) begin
       tx_data_hw <= 8'h00;
@@ -202,7 +222,7 @@ module uart_reg_file (
       if (reg_write && PADDR == ADDR_DATA && tx_ready_reg_file && tx_enable_ctrl) begin
         tx_data_hw <= PWDATA[7:0];
         tx_pending <= 1'b1;
-      end else if (tx_pending && !tx_ready_hw) begin
+      end else if (tx_accepted_hw) begin
         tx_pending <= 1'b0;
       end
     end
@@ -213,21 +233,29 @@ module uart_reg_file (
   // 6. RX Data Register (RX_DATA)
   // Latches rx_data_hw from receiver when valid is asserted
   logic [7:0] rx_data_reg;
+  logic       rx_unread;
+
+  // Advertise backpressure as soon as a byte is presented to the register file.
+  assign rx_buffer_full = rx_unread || rx_valid_hw;
 
   always_ff @(posedge PCLK or negedge PRESETn) begin
     if (!PRESETn) begin
       rx_data_reg <= 8'h00;
+      rx_unread   <= 1'b0;
     end else if (rx_valid_hw) begin
       rx_data_reg <= rx_data_hw;
+      rx_unread   <= 1'b1;
+    end else if (reg_read && PADDR == ADDR_DATA) begin
+      rx_unread   <= 1'b0;
     end
   end
 
   // Register File Read Bus
   always_comb begin
     case (PADDR)
-      ADDR_CFG:       PRDATA = {22'b0, cfg_reg};
-      ADDR_STATUS:    PRDATA = {26'b0, status_reg};
-      ADDR_IER:       PRDATA = {26'b0, IER_reg};
+      ADDR_CFG:       PRDATA = {20'b0, cfg_reg};
+      ADDR_STATUS:    PRDATA = {25'b0, status_reg};
+      ADDR_IER:       PRDATA = {25'b0, IER_reg};
       ADDR_DATA:      PRDATA = {24'b0, rx_data_reg};
       ADDR_BAUD_DIV:  PRDATA = {16'b0, baud_div_reg};
       default:        PRDATA = 32'b0;

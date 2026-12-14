@@ -9,6 +9,7 @@ A highly configurable digital Universal Asynchronous Receiver-Transmitter (UART)
 - **APB Interface Compliance**: Integrates seamlessly into modern SoC interconnects using standard `PCLK`, `PRESETn`, `PADDR`, `PSEL`, `PENABLE`, `PWRITE`, `PWDATA`, `PREADY`, `PRDATA`, and `PSLVERR`.
 - **Hardware-Level Configuration Gating**:
   - Independent **TX Enable** and **RX Enable** controls (default to disabled on reset to prevent accidental transmissions/receptions).
+  - Optional active-low RTS/CTS hardware flow control with independent RX and TX enables.
 - **Flexible Frame Format**:
   - **Baud Rate**: Programmable (2400, 4800, 9600, 19200, 115200).
   - **Data Size**: Configurable (5, 6, 7, or 8 bits).
@@ -23,6 +24,7 @@ A highly configurable digital Universal Asynchronous Receiver-Transmitter (UART)
     - `irq_rx_parity` (Parity Error)
     - `irq_rx_framing` (Framing Error)
     - `irq_rx_overrun` (Data Overrun)
+    - `irq_cts` (CTS changed)
   - Unified `irq` logical OR pin for single-line CPU interrupt processing.
 - **Robust Hardware Protections**:
   - Automatically gates writes to `TX_DATA` if `tx_enable == 0`.
@@ -72,14 +74,27 @@ UART/
 ## Register Map Summary
 
 Base address offsets:
-- `0x00` — **CFG** (Configuration Register, reset value `10'h18`)
+- `0x00` — **CFG** (Configuration Register, reset value `32'h18`)
 - `0x04` — **STATUS** (Consolidated status and raw interrupt flags, W1C/RO, reset value `32'h10`)
 - `0x08` — **IER** (Interrupt Enable Register, RW, reset value `32'h0`)
 - `0x0C` — **DATA** (Shared Transmit/Receive Data Register, Mix, reset value `32'h0`)
 - `0x10` — **BAUD_DIV** (Baud rate divisor register, RW, reset value `16'd163`)
 - `0x14` to `0x1C` — **Reserved / Unmapped** (Triggers APB `PSLVERR` bus error on access)
 
-For detailed descriptions of registers and bit maps, refer to [docs/register_map.md](file:///mnt/Local_Disk1/My_GitHub/Digital_Projects/UART/docs/register_map.md).
+For the full register definitions, see the [register map](docs/register_map.md).
+
+### RTS/CTS Flow Control
+
+Connect each endpoint's `rts_n` output to the other endpoint's `cts_n` input.
+
+| Field | Function |
+| --- | --- |
+| `CFG[10]` (`RTSE`) | Drives `rts_n` low when RX is enabled and the receive buffer has room. Read `DATA` to release backpressure after receiving a byte. |
+| `CFG[11]` (`CTSE`) | Qualifies each frame start with synchronized `cts_n`. A high level holds a pending byte in the TX buffer while the current frame finishes. |
+| `STATUS[6]` (`CTSIF`) | Records either synchronized CTS edge while `CTSE` is enabled. Write `0x40` to `STATUS` to clear it. |
+| `IER[6]` (`CTSIE`) | Routes a pending `CTSIF` to `irq_cts` and the combined `irq`. |
+
+All four fields reset to zero. Treat `cts_n` as an asynchronous input and keep it at a defined level in the integration. `rts_n` comes from a flop: it is high during reset and follows the receive-buffer state one `PCLK` later.
 
 ---
 
@@ -96,8 +111,9 @@ This script executes the following test suite:
 1. `uart_reg_access_test`: Verifies register read/write, default reset values, and illegal register address access error logging.
 2. `uart_loopback_test`: Verifies back-to-back APB character write, transmission status flags, loopback to RX, and scoreboard checks.
 3. `uart_overrun_test`: Injects overlapping serial bytes to verify Data Overrun (DOR) hardware flags and automatic clearing behaviors.
-4. `uart_rand_test`: Applies 90 iterations of fully randomized configurations (data size, stop bits, parity, speeds) to verify legal transmission correctness.
-5. `uart_illegal_rand_test`: Exercises boundary conditions, illegal baud divisor = 0, invalid configurations, framing errors, parity errors, and unmapped register PSLVERR assertions.
+4. `uart_flow_control_test`: Covers CTS pause/resume, back-to-back frames with and without `CTSE`, RTS receive-buffer backpressure and `RTSE` gating, two connected UARTs, CTS interrupt masking and clearing, and CTS edge masking after reset.
+5. `uart_rand_test`: Applies 90 iterations of fully randomized configurations (data size, stop bits, parity, speeds) to verify legal transmission correctness.
+6. `uart_illegal_rand_test`: Exercises boundary conditions, illegal baud divisor = 0, invalid configurations, framing errors, parity errors, and unmapped register PSLVERR assertions.
 
 ### Run Single UVM Test in CLI:
 ```bash

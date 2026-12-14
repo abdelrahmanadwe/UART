@@ -56,6 +56,21 @@ class uart_base_test extends uvm_test;
   endtask
 endclass
 
+class uart_flow_control_test extends uart_base_test;
+  `uvm_component_utils(uart_flow_control_test)
+
+  function new(string name = "uart_flow_control_test", uvm_component parent = null);
+    super.new(name, parent);
+  endfunction
+
+  task run_phase(uvm_phase phase);
+    phase.raise_objection(this);
+    uart_cfg.vif.run_flow_control_checks = 1'b1;
+    wait (uart_cfg.vif.flow_control_checks_done);
+    phase.drop_objection(this);
+  endtask
+endclass
+
 // -----------------------------------------------------------------------------
 // Register Access Verification Test
 // -----------------------------------------------------------------------------

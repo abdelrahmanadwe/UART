@@ -5,6 +5,7 @@ module uart_tx_fsm (
   input  logic                  rst_n,
   input  logic                  clk_en,
   input  logic                  Data_Valid,
+  input  logic                  start_allowed,
   input  logic [7:0]            P_DATA,
   input  data_size_e            data_size_ctrl,
   input  parity_ctrl_e          parity_ctrl,
@@ -13,6 +14,7 @@ module uart_tx_fsm (
   input  logic                  ser_done,
 
   output logic                  ready,
+  output logic                  accepted,
   output logic                  tx_done,
   output logic                  ser_en,
   output logic [2:0]            mux_sel,
@@ -68,12 +70,16 @@ module uart_tx_fsm (
     end
   end
 
+  // Accept on the edge that enters START, including back-to-back frames.
+  assign accepted = Data_Valid && start_allowed &&
+                    ((state == ST_IDLE) || (state == ST_STOP && is_last_stop_cycle && clk_en));
+
   // FSM State Transitions
   always_comb begin
     next_state = state;
     case (state)
       ST_IDLE: begin
-        if (Data_Valid) begin
+        if (accepted) begin
           next_state = ST_START;
         end else begin
           next_state = ST_IDLE;
@@ -104,7 +110,7 @@ module uart_tx_fsm (
 
       ST_STOP: begin
         if (clk_en && is_last_stop_cycle) begin
-          if (Data_Valid) begin
+          if (accepted) begin
             next_state = ST_START; // Back-to-back transfer
           end else begin
             next_state = ST_IDLE;
@@ -134,7 +140,7 @@ module uart_tx_fsm (
       tx_done <= (state == ST_STOP && is_last_stop_cycle && clk_en);
 
       // Handle Latching of Data and Config
-      if (Data_Valid & ready) begin
+      if (accepted) begin
         latched_data           <= P_DATA;
         latched_data_size      <= data_size_ctrl;
         latched_parity_ctrl    <= parity_ctrl;

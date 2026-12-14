@@ -46,13 +46,23 @@ module uart_tb_uvm_top;
     .PSLVERR        (apb_vif.PSLVERR),
     .tx_serial      (serial_vif.tx_serial),
     .rx_serial      (serial_vif.rx_serial),
+    .cts_n          (serial_vif.cts_n),
+    .rts_n          (serial_vif.rts_n),
     .irq_tx_ready   (intr_vif.irq_tx_ready),
     .irq_tx_done    (intr_vif.irq_tx_done),
     .irq_rx_done    (intr_vif.irq_rx_done),
     .irq_rx_parity  (intr_vif.irq_rx_parity),
     .irq_rx_framing (intr_vif.irq_rx_framing),
     .irq_rx_overrun (intr_vif.irq_rx_overrun),
+    .irq_cts        (intr_vif.irq_cts),
     .irq            (intr_vif.irq)
+  );
+
+  uart_flow_control_check u_flow_control_check (
+    .clk    (clk),
+    .rst_n  (rst_n),
+    .start  (serial_vif.run_flow_control_checks),
+    .done   (serial_vif.flow_control_checks_done)
   );
 
   initial begin
@@ -71,6 +81,7 @@ module uart_tb_uvm_top;
       dummy_name = uart_overrun_test::type_id::get().get_type_name();
       dummy_name = uart_rand_test::type_id::get().get_type_name();
       dummy_name = uart_illegal_rand_test::type_id::get().get_type_name();
+      dummy_name = uart_flow_control_test::type_id::get().get_type_name();
     end
 
     // Run the UVM Test

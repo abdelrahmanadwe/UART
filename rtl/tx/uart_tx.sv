@@ -5,6 +5,7 @@ module uart_tx (
   input  logic                  rst_n,
   input  logic [7:0]            P_DATA,
   input  logic                  Data_Valid,
+  input  logic                  start_allowed,
   input  data_size_e            data_size_ctrl,
   input  parity_ctrl_e          parity_ctrl,
   input  stop_bits_e            stop_bits_ctrl,
@@ -12,6 +13,7 @@ module uart_tx (
 
   output logic                  TX_OUT,
   output logic                  ready,
+  output logic                  accepted,
   output logic                  tx_done
 );
 
@@ -51,6 +53,7 @@ module uart_tx (
     .rst_n                  (rst_n),
     .clk_en                 (clk_en),
     .Data_Valid             (Data_Valid),
+    .start_allowed          (start_allowed),
     .P_DATA                 (P_DATA),
     .data_size_ctrl         (data_size_ctrl),
     .parity_ctrl            (parity_ctrl),
@@ -58,6 +61,7 @@ module uart_tx (
     .baud_div               (baud_div),
     .ser_done               (ser_done),
     .ready                  (ready),
+    .accepted               (accepted),
     .tx_done                (tx_done),
     .ser_en                 (ser_en),
     .mux_sel                (mux_sel),

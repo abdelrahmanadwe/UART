@@ -7,7 +7,9 @@ module uart_top (
   // TX parallel interface
   input  logic [7:0]            tx_data,
   input  logic                  tx_valid,
+  input  logic                  tx_start_allowed,
   output logic                  tx_ready,
+  output logic                  tx_accepted,
   output logic                  tx_done,
 
   // RX parallel interface
@@ -32,12 +34,14 @@ module uart_top (
     .rst_n          (rst_n),
     .P_DATA         (tx_data),
     .Data_Valid     (tx_valid),
+    .start_allowed  (tx_start_allowed),
     .data_size_ctrl (data_size_ctrl),
     .parity_ctrl    (parity_ctrl),
     .stop_bits_ctrl (stop_bits_ctrl),
     .baud_div       (baud_div),
     .TX_OUT         (tx_serial),
     .ready          (tx_ready),
+    .accepted       (tx_accepted),
     .tx_done        (tx_done)
   );
 
