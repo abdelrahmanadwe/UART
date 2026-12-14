@@ -40,7 +40,9 @@ Configures the UART line parameters and enables/disables transmission/reception.
 | `[7]` | `stop_bits` | RW | `1'b0` | Number of stop bits. `0` = 1 stop bit, `1` = 2 stop bits. |
 | `[8]` | `tx_enable` | RW | `1'b0` | Transmitter Enable. `0` = Disabled, `1` = Enabled. |
 | `[9]` | `rx_enable` | RW | `1'b0` | Receiver Enable. `0` = Disabled, `1` = Enabled. |
-| `[31:10]` | — | — | `0` | Reserved. |
+| `[10]` | `RTSE` | RW | `0` | Enables RTS backpressure. `rts_n` goes low when RX is enabled and its buffer has room. |
+| `[11]` | `CTSE` | RW | `0` | Enables CTS gating at TX frame boundaries and records synchronized CTS edges. |
+| `[31:12]` | — | — | `0` | Reserved. |
 
 > [!IMPORTANT]
 > **TX & RX Enables default to `0` after reset**. You must configure the line settings and set bits [9:8] to `1` before attempting any transmission or reception.
@@ -74,10 +76,11 @@ Consolidated status register reflecting both the active hardware states and raw 
 | `[0]` | `tx_done` | RW1C | `0` | Set when transmitter completes sending a frame (including stop bit). Cleared by writing `1`. |
 | `[1]` | `parity_error` | RW1C | `0` | Set when receiver detects a parity mismatch. Cleared by writing `1`. |
 | `[2]` | `framing_error` | RW1C | `0` | Set when receiver does not detect a valid stop bit. Cleared by writing `1`. |
-| `[3]` | `rx_done` | RW1C | `0` | Set when receiver completes receiving a byte. **Auto-clears** when `RX_DATA` (`0x10`) is read, or by writing `1`. |
+| `[3]` | `rx_done` | RW1C | `0` | Set when receiver completes receiving a byte. Cleared by reading `DATA` (`0x0C`) or writing `1` to this bit. |
 | `[4]` | `tx_ready` | RO | `1` | **Level-sensitive**. `1` when transmit buffer is empty and ready for a new byte via `TX_DATA`. |
-| `[5]` | `overrun_error` | RW1C | `0` | Set when receiver buffer overruns. **Auto-clears** when `RX_DATA` (`0x10`) is read, or by writing `1`. |
-| `[31:6]` | — | — | `0` | Reserved. |
+| `[5]` | `overrun_error` | RW1C | `0` | Set when receiver buffer overruns. Cleared by reading `DATA` (`0x0C`) or writing `1` to this bit. |
+| `[6]` | `CTSIF` | RW1C | `0` | Set on either synchronized CTS edge while `CTSE` is enabled. A new edge takes priority over a simultaneous software clear. |
+| `[31:7]` | — | — | `0` | Reserved. |
 
 > [!TIP]
 > Software should poll `STATUS.tx_ready` (bit 4) before writing to `TX_DATA`. Writes to `TX_DATA` while `tx_ready == 0` or while `tx_enable == 0` are silently ignored.
@@ -96,7 +99,8 @@ Controls which status event flags inside `STATUS` are allowed to trigger masked 
 | `[3]` | `rx_done_ie` | RW | `0` | `1` = Enable `rx_done` interrupt. |
 | `[4]` | `tx_ready_ie` | RW | `0` | `1` = Enable `tx_ready` interrupt. |
 | `[5]` | `overrun_error_ie` | RW | `0` | `1` = Enable `overrun_error` interrupt. |
-| `[31:6]` | — | — | `0` | Reserved. |
+| `[6]` | `CTSIE` | RW | `0` | Enables the interrupt from a pending `CTSIF`. |
+| `[31:7]` | — | — | `0` | Reserved. |
 
 The individual masked interrupt statuses (computed combinationally as `intr_mask = STATUS & IER`) are routed directly to output pins at the top level for system-level routing, but are not readable via a separate APB register:
 
@@ -108,6 +112,7 @@ The individual masked interrupt statuses (computed combinationally as `intr_mask
 | `rx_done` enabled | `irq_rx_done` |
 | `tx_ready` enabled | `irq_tx_ready` |
 | `overrun_error` enabled | `irq_rx_overrun` |
+| `CTSIF` enabled | `irq_cts` |
 
 The global `irq` output pin is the logical OR of all active enabled interrupts: **`irq = |(STATUS & IER)`**.
 
@@ -116,8 +121,8 @@ The global `irq` output pin is the logical OR of all active enabled interrupts: 
 ### `0x0C` — DATA (Data Register)
 
 Shared register address for data transmit (TDR) and receive (RDR) operations.
-* **Writes** to this register go to the Transmit Data Register (WO). Writing a byte initiates a UART transmission.
-* **Reads** from this register return the last received byte from the Receive Data Register (RO). Reading this register automatically clears `STATUS.rx_done` and `STATUS.overrun_error`.
+* **Writes** to this register queue a byte for transmission. When `CTSE` is enabled, the byte waits for CTS to allow the frame to start.
+* **Reads** from this register return the last received byte and free its receive slot for RTS. A simultaneous arrival refills the slot. Reading also clears `STATUS.rx_done` and `STATUS.overrun_error` in the absence of their corresponding new events.
 
 | Bits | Field | Access | Reset | Description |
 | :--- | :--- | :--- | :--- | :--- |

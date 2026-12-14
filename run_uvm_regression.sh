@@ -9,6 +9,7 @@ TESTS=(
   "uart_reg_access_test"
   "uart_loopback_test"
   "uart_overrun_test"
+  "uart_flow_control_test"
   "uart_rand_test"
   "uart_illegal_rand_test"
 )

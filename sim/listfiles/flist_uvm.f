@@ -24,4 +24,5 @@ tb/uvm/interfaces/uart_intr_if.sv
 
 # UVM package and top testbench wrapper
 tb/uvm/src/uart_uvm_pkg.sv
+tb/uvm/uart_flow_control_check.sv
 tb/uvm/uart_tb_uvm_top.sv
